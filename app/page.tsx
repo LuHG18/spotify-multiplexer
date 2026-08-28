@@ -42,11 +42,21 @@ interface Device {
   is_restricted: boolean;
 }
 
-const KIND_LABEL: Record<Kind, string> = {
-  music: "Music",
-  podcast: "Podcast",
-  audiobook: "Audiobook",
+const KIND_BADGE: Record<Kind, { icon: string; label: string }> = {
+  music: { icon: "♪", label: "Music" },
+  podcast: { icon: "🎙", label: "Podcast" },
+  audiobook: { icon: "📖", label: "Book" },
 };
+
+function fmtRelative(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  if (diff < 60_000) return "just now";
+  const m = Math.floor(diff / 60_000);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
 
 function fmtMs(ms: number): string {
   const s = Math.floor(ms / 1000);
@@ -81,6 +91,7 @@ export default function Home() {
   );
   const [busyId, setBusyId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [swapping, setSwapping] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -171,6 +182,27 @@ export default function Home() {
       refreshDevices();
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const swap = async () => {
+    if (swapping || busyId) return;
+    setSwapping(true);
+    try {
+      const body = deviceId !== "auto" ? { device_id: deviceId } : {};
+      const data = await api<{ active: string; sessions: Session[] }>("/api/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      setSessions(data.sessions);
+      showToast(`Switched to “${data.active}”`);
+      setTimeout(refreshPlayer, 800);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Failed to swap");
+      refreshDevices();
+    } finally {
+      setSwapping(false);
     }
   };
 
@@ -306,13 +338,27 @@ export default function Home() {
               </div>
             </div>
           )}
-          <button
-            onClick={saveCurrent}
-            disabled={saving}
-            className="w-full rounded-full bg-[#1DB954] py-3.5 font-semibold text-black disabled:opacity-50 active:scale-[0.98] transition"
-          >
-            {saving ? "Saving…" : "Save current as session"}
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={saveCurrent}
+              disabled={saving}
+              className="flex-1 rounded-full bg-[#1DB954] py-3.5 font-semibold text-black disabled:opacity-50 active:scale-[0.98] transition"
+            >
+              {saving ? "Saving…" : "Save current as session"}
+            </button>
+            <button
+              onClick={swap}
+              disabled={swapping || busyId !== null}
+              className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#1DB954]/70 px-5 py-3.5 font-semibold text-[#1DB954] disabled:opacity-50 active:scale-[0.98] transition"
+            >
+              {swapping ? (
+                <span className="size-4 animate-spin rounded-full border-2 border-[#1DB954]/30 border-t-[#1DB954]" />
+              ) : (
+                <span aria-hidden className="text-base leading-none">⇄</span>
+              )}
+              Swap
+            </button>
+          </div>
         </div>
       </div>
 
@@ -401,9 +447,16 @@ function SessionCard({
               {session.title}
               {session.subtitle && session.subtitle !== session.name ? ` · ${session.subtitle}` : ""}
             </p>
-            <p className="mt-0.5 text-[11px] text-neutral-500">
-              {KIND_LABEL[session.kind]} · {fmtMs(session.position_ms)}
-              {session.duration_ms ? ` / ${fmtMs(session.duration_ms)}` : ""}
+            <p className="mt-1 flex items-center gap-1.5 text-[11px] text-neutral-500">
+              <span className="inline-flex items-center gap-1 rounded-full bg-neutral-800/80 px-1.5 py-px text-[10px] text-neutral-300">
+                <span aria-hidden>{KIND_BADGE[session.kind].icon}</span>
+                {KIND_BADGE[session.kind].label}
+              </span>
+              <span>
+                {fmtMs(session.position_ms)}
+                {session.duration_ms ? ` / ${fmtMs(session.duration_ms)}` : ""}
+              </span>
+              <span>· {fmtRelative(session.updated_at)}</span>
             </p>
           </div>
           {busy && (
