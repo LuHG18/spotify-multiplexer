@@ -1,0 +1,206 @@
+import { getSpotifyAuth, saveSpotifyAuth, type SessionInput, type SessionKind } from "@/lib/db";
+
+const API = "https://api.spotify.com/v1";
+const TOKEN_URL = "https://accounts.spotify.com/api/token";
+
+export const SPOTIFY_SCOPES = "user-read-playback-state user-modify-playback-state";
+
+export class SpotifyError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export class NotConnectedError extends Error {
+  constructor() {
+    super("Spotify account not connected");
+  }
+}
+
+function basicAuthHeader(): string {
+  const id = process.env.SPOTIFY_CLIENT_ID!;
+  const secret = process.env.SPOTIFY_CLIENT_SECRET!;
+  return "Basic " + Buffer.from(`${id}:${secret}`).toString("base64");
+}
+
+export async function exchangeCodeForTokens(code: string, redirectUri: string): Promise<void> {
+  const res = await fetch(TOKEN_URL, {
+    method: "POST",
+    headers: {
+      Authorization: basicAuthHeader(),
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+    }),
+  });
+  if (!res.ok) {
+    throw new SpotifyError(res.status, `Token exchange failed: ${await res.text()}`);
+  }
+  const data = await res.json();
+  const expiresAt = new Date(Date.now() + (data.expires_in - 60) * 1000);
+  await saveSpotifyAuth(data.refresh_token, data.access_token, expiresAt);
+}
+
+export async function getAccessToken(): Promise<string> {
+  const auth = await getSpotifyAuth();
+  if (!auth) throw new NotConnectedError();
+
+  if (
+    auth.access_token &&
+    auth.access_token_expires_at &&
+    new Date(auth.access_token_expires_at).getTime() > Date.now()
+  ) {
+    return auth.access_token;
+  }
+
+  const res = await fetch(TOKEN_URL, {
+    method: "POST",
+    headers: {
+      Authorization: basicAuthHeader(),
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: auth.refresh_token,
+    }),
+  });
+  if (!res.ok) {
+    throw new SpotifyError(res.status, `Token refresh failed: ${await res.text()}`);
+  }
+  const data = await res.json();
+  const expiresAt = new Date(Date.now() + (data.expires_in - 60) * 1000);
+  // Spotify only sometimes rotates the refresh token
+  await saveSpotifyAuth(data.refresh_token ?? auth.refresh_token, data.access_token, expiresAt);
+  return data.access_token;
+}
+
+async function spotifyFetch(path: string, init?: RequestInit): Promise<unknown> {
+  const token = await getAccessToken();
+  const res = await fetch(`${API}${path}`, {
+    ...init,
+    headers: {
+      ...(init?.headers ?? {}),
+      Authorization: `Bearer ${token}`,
+    },
+    cache: "no-store",
+  });
+  if (res.status === 204) return null;
+  const text = await res.text();
+  if (!res.ok) {
+    let message = text;
+    try {
+      message = JSON.parse(text)?.error?.message ?? text;
+    } catch {}
+    throw new SpotifyError(res.status, message || `Spotify API error ${res.status}`);
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export type PlaybackState = any;
+
+export async function getPlayback(): Promise<PlaybackState | null> {
+  return spotifyFetch("/me/player?additional_types=episode");
+}
+
+export interface SpotifyDevice {
+  id: string;
+  name: string;
+  type: string;
+  is_active: boolean;
+  is_restricted: boolean;
+}
+
+export async function getDevices(): Promise<SpotifyDevice[]> {
+  const data = (await spotifyFetch("/me/player/devices")) as { devices: SpotifyDevice[] } | null;
+  return data?.devices ?? [];
+}
+
+export interface PlayCommand {
+  context_uri?: string;
+  uris?: string[];
+  offset?: { uri: string };
+  position_ms?: number;
+}
+
+export async function play(deviceId: string | null, body: PlayCommand): Promise<void> {
+  const qs = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
+  await spotifyFetch(`/me/player/play${qs}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function setShuffle(deviceId: string | null, state: boolean): Promise<void> {
+  const qs = deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : "";
+  await spotifyFetch(`/me/player/shuffle?state=${state}${qs}`, { method: "PUT" });
+}
+
+export async function pause(deviceId: string | null): Promise<void> {
+  const qs = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
+  await spotifyFetch(`/me/player/pause${qs}`, { method: "PUT" });
+}
+
+/**
+ * Audiobooks surface in the player API as ordinary show/episode URIs, so the
+ * only reliable way to tell them apart from podcasts is asking the audiobooks
+ * endpoint: it returns the audiobook for audiobook show IDs and 404s for
+ * podcast show IDs.
+ */
+export async function isAudiobookShow(showUri: string): Promise<boolean> {
+  const id = showUri.split(":")[2];
+  if (!id) return false;
+  try {
+    await spotifyFetch(`/audiobooks/${id}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Extract a session snapshot from a Spotify playback state object. */
+export function playbackToSnapshot(pb: PlaybackState): Omit<SessionInput, "name"> | null {
+  const item = pb?.item;
+  if (!item) return null;
+
+  const contextUri: string | null = pb.context?.uri ?? null;
+
+  let kind: SessionKind = "music";
+  if (item.type === "episode") kind = "podcast";
+  if (
+    contextUri?.includes(":audiobook:") ||
+    item.type === "chapter" ||
+    pb.currently_playing_type === "audiobook"
+  ) {
+    kind = "audiobook";
+  }
+
+  const subtitle: string | null =
+    item.artists?.map((a: { name: string }) => a.name).join(", ") ??
+    item.show?.name ??
+    item.audiobook?.name ??
+    null;
+
+  const artwork: string | null =
+    item.album?.images?.[0]?.url ??
+    item.images?.[0]?.url ??
+    item.show?.images?.[0]?.url ??
+    item.audiobook?.images?.[0]?.url ??
+    null;
+
+  return {
+    kind,
+    context_uri: contextUri,
+    item_uri: item.uri ?? null,
+    position_ms: pb.progress_ms ?? 0,
+    duration_ms: item.duration_ms ?? null,
+    shuffle: pb.shuffle_state ?? false,
+    title: item.name ?? null,
+    subtitle,
+    artwork_url: artwork,
+  };
+}
