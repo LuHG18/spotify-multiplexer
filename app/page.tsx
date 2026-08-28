@@ -42,10 +42,10 @@ interface Device {
   is_restricted: boolean;
 }
 
-const KIND_BADGE: Record<Kind, { icon: string; label: string }> = {
-  music: { icon: "♪", label: "Music" },
-  podcast: { icon: "🎙", label: "Podcast" },
-  audiobook: { icon: "📖", label: "Book" },
+const KIND_LABEL: Record<Kind, string> = {
+  music: "Music",
+  podcast: "Podcast",
+  audiobook: "Audiobook",
 };
 
 function fmtRelative(iso: string): string {
@@ -78,6 +78,42 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return data as T;
 }
+
+/* ---------- Icons: single stroke set (1.5px beside regular text) ---------- */
+
+function Icon({ d, className, filled }: { d: string; className?: string; filled?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill={filled ? "currentColor" : "none"}
+      stroke={filled ? "none" : "currentColor"}
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      className={className ?? "size-4"}
+    >
+      <path d={d} />
+    </svg>
+  );
+}
+
+const PATHS = {
+  music: "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  podcast:
+    "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3ZM19 10v2a7 7 0 0 1-14 0v-2M12 19v3",
+  audiobook: "M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2V3Zm20 0h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7V3Z",
+  swap: "M8 3 4 7l4 4M4 7h16m-4 14 4-4-4-4m4 4H4",
+  pencil:
+    "M21.17 6.83a2.85 2.85 0 0 0-4-4L3.5 16.5 2 22l5.5-1.5L21.17 6.83ZM15 5l4 4",
+  x: "M18 6 6 18M6 6l12 12",
+};
+
+function KindIcon({ kind, className }: { kind: Kind; className?: string }) {
+  return <Icon d={PATHS[kind]} className={className} />;
+}
+
+/* ---------- Page ---------- */
 
 export default function Home() {
   const [loading, setLoading] = useState(true);
@@ -146,7 +182,7 @@ export default function Home() {
     })();
   }, [refreshSessions, refreshPlayer, refreshDevices, showToast]);
 
-  // Poll now-playing while visible
+  // Poll now-playing while visible (this also drives server-side position sync)
   useEffect(() => {
     if (!connected) return;
     const tick = () => {
@@ -209,7 +245,11 @@ export default function Home() {
   const saveCurrent = async () => {
     setSaving(true);
     try {
-      await api("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      await api("/api/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
       await refreshSessions();
       showToast("Session saved");
     } catch (e) {
@@ -247,8 +287,8 @@ export default function Home() {
 
   if (loading) {
     return (
-      <main className="flex-1 grid place-items-center">
-        <div className="size-8 animate-spin rounded-full border-2 border-neutral-700 border-t-[#1DB954]" />
+      <main className="grid flex-1 place-items-center">
+        <EqBars live className="h-6" />
       </main>
     );
   }
@@ -259,16 +299,16 @@ export default function Home() {
 
   if (!connected) {
     return (
-      <main className="flex-1 grid place-items-center p-6">
-        <div className="w-full max-w-sm text-center space-y-6">
-          <Logo />
-          <p className="text-neutral-400 text-sm leading-relaxed">
-            Save multiple listening sessions — music, podcasts, audiobooks — and switch
-            Spotify between them without losing your place.
+      <main className="grid flex-1 place-items-center p-6">
+        <div className="w-full max-w-sm space-y-8 text-center">
+          <Wordmark className="justify-center text-3xl" />
+          <p className="text-pretty text-sm leading-relaxed text-muted">
+            Keep several listening sessions going at once — an album, a podcast, an audiobook —
+            and move Spotify between them without losing your place in any of them.
           </p>
           <a
             href="/api/auth/login"
-            className="inline-block w-full rounded-full bg-[#1DB954] px-6 py-3.5 font-semibold text-black active:scale-[0.98] transition"
+            className="press inline-block w-full rounded-full bg-live px-6 py-4 font-display font-semibold text-background"
           >
             Connect Spotify
           </a>
@@ -277,93 +317,111 @@ export default function Home() {
     );
   }
 
+  const active = sessions.find((s) => s.is_active) ?? null;
+  const shelf = sessions.filter((s) => !s.is_active);
+  // Live playback only decorates the deck when Spotify is actually on its content
+  const liveMatch =
+    !!playing &&
+    !!active &&
+    ((!!playing.context_uri && playing.context_uri === active.context_uri) ||
+      (!!playing.item_uri && playing.item_uri === active.item_uri));
+
   return (
-    <main className="flex-1 w-full max-w-lg mx-auto px-4 pb-32">
-      <header className="flex items-center justify-between pt-6 pb-4">
-        <Logo small />
+    <main className="mx-auto w-full max-w-lg flex-1 px-5 pb-40">
+      <header className="flex items-center justify-between pb-6 pt-[max(1.25rem,env(safe-area-inset-top))]">
+        <Wordmark className="text-lg" />
         <select
           value={deviceId}
           onChange={(e) => pickDevice(e.target.value)}
           onFocus={refreshDevices}
-          className="max-w-[45%] truncate rounded-full border border-neutral-800 bg-neutral-900 px-3 py-1.5 text-xs text-neutral-300"
+          className="h-9 max-w-[45%] truncate rounded-full border border-line bg-surface px-3 text-xs text-muted"
+          aria-label="Playback device"
         >
           <option value="auto">Auto device</option>
           {devices.map((d) => (
             <option key={d.id} value={d.id}>
-              {d.name} {d.is_active ? "●" : ""}
+              {d.name}
+              {d.is_active ? " — active" : ""}
             </option>
           ))}
         </select>
       </header>
 
       {sessions.length === 0 ? (
-        <div className="mt-16 text-center text-neutral-500 text-sm space-y-2">
-          <p className="text-4xl">🎧</p>
-          <p>No sessions yet.</p>
-          <p>Play something in Spotify, then tap “Save current”.</p>
+        <div className="rise mt-20 space-y-3 text-center">
+          <p className="font-display text-2xl font-semibold text-foreground">
+            Nothing on the shelf yet.
+          </p>
+          <p className="mx-auto max-w-60 text-sm leading-relaxed text-muted">
+            Play something in Spotify, then save it here to start your first session.
+          </p>
         </div>
       ) : (
-        <ul className="space-y-2.5">
-          {sessions.map((s) => (
-            <SessionCard
-              key={s.id}
-              session={s}
-              busy={busyId === s.id}
-              disabled={busyId !== null}
-              onActivate={() => activate(s)}
-              onRename={(name) => rename(s, name)}
-              onDelete={() => remove(s)}
-            />
-          ))}
-        </ul>
+        <>
+          {active && (
+            <section aria-label="Now active">
+              <Eyebrow live={liveMatch && !playing?.is_paused}>On air</Eyebrow>
+              <Deck
+                session={active}
+                playing={liveMatch ? playing : null}
+                busy={busyId === active.id}
+                onRename={(name) => rename(active, name)}
+                onDelete={() => remove(active)}
+              />
+            </section>
+          )}
+
+          {shelf.length > 0 && (
+            <section aria-label="Saved sessions" className="mt-8">
+              <Eyebrow>Shelf</Eyebrow>
+              <ul className="divide-y divide-line">
+                {shelf.map((s, i) => (
+                  <ShelfRow
+                    key={s.id}
+                    session={s}
+                    index={i}
+                    busy={busyId === s.id}
+                    disabled={busyId !== null}
+                    onActivate={() => activate(s)}
+                    onRename={(name) => rename(s, name)}
+                    onDelete={() => remove(s)}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
       )}
 
-      <div className="fixed inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/95 to-transparent pt-8 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <div className="max-w-lg mx-auto px-4 space-y-3">
-          {playing && (
-            <div className="flex items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900/90 px-3 py-2 backdrop-blur">
-              {playing.artwork_url && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={playing.artwork_url} alt="" className="size-9 rounded" />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-medium">{playing.title}</p>
-                <p className="truncate text-[11px] text-neutral-500">
-                  {playing.is_paused ? "Paused" : "Playing"}
-                  {playing.device_name ? ` · ${playing.device_name}` : ""}
-                  {playing.duration_ms
-                    ? ` · ${fmtMs(playing.position_ms)} / ${fmtMs(playing.duration_ms)}`
-                    : ""}
-                </p>
-              </div>
-            </div>
-          )}
-          <div className="flex gap-2">
-            <button
-              onClick={saveCurrent}
-              disabled={saving}
-              className="flex-1 rounded-full bg-[#1DB954] py-3.5 font-semibold text-black disabled:opacity-50 active:scale-[0.98] transition"
-            >
-              {saving ? "Saving…" : "Save current as session"}
-            </button>
-            <button
-              onClick={swap}
-              disabled={swapping || busyId !== null}
-              className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#1DB954]/70 px-5 py-3.5 font-semibold text-[#1DB954] disabled:opacity-50 active:scale-[0.98] transition"
-            >
-              {swapping ? (
-                <span className="size-4 animate-spin rounded-full border-2 border-[#1DB954]/30 border-t-[#1DB954]" />
-              ) : (
-                <span aria-hidden className="text-base leading-none">⇄</span>
-              )}
-              Swap
-            </button>
-          </div>
+      <div className="fixed inset-x-0 bottom-0 bg-gradient-to-t from-background via-background/95 to-transparent pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-10">
+        <div className="mx-auto flex max-w-lg gap-2.5 px-5">
+          <button
+            onClick={saveCurrent}
+            disabled={saving}
+            className="press h-13 flex-1 rounded-full border border-line bg-surface font-medium text-foreground disabled:opacity-40"
+          >
+            {saving ? "Saving…" : "Save what’s playing"}
+          </button>
+          <button
+            onClick={swap}
+            disabled={swapping || busyId !== null || sessions.length < 2}
+            className="press flex h-13 shrink-0 items-center gap-2 rounded-full bg-live px-6 font-display font-semibold text-background disabled:opacity-40"
+          >
+            {swapping ? (
+              <span className="size-4 animate-spin rounded-full border-2 border-background/30 border-t-background" />
+            ) : (
+              <Icon d={PATHS.swap} className="size-4" />
+            )}
+            Swap
+          </button>
         </div>
       </div>
 
       {toast && (
-        <div className="fixed left-1/2 top-4 z-50 -translate-x-1/2 rounded-full bg-neutral-800 px-4 py-2 text-sm shadow-lg">
+        <div
+          role="status"
+          className="toast-in fixed left-1/2 top-[max(1rem,env(safe-area-inset-top))] z-50 max-w-[85%] -translate-x-1/2 truncate rounded-full border border-line bg-surface-2 px-4 py-2.5 text-sm shadow-lg shadow-black/40"
+        >
           {toast}
         </div>
       )}
@@ -371,8 +429,214 @@ export default function Home() {
   );
 }
 
-function SessionCard({
+/* ---------- Pieces ---------- */
+
+function Wordmark({ className }: { className?: string }) {
+  return (
+    <h1 className={`flex items-baseline gap-px font-display font-bold tracking-tight ${className ?? ""}`}>
+      Multi<span className="text-live">Spotify</span>
+    </h1>
+  );
+}
+
+function Eyebrow({ children, live }: { children: React.ReactNode; live?: boolean }) {
+  return (
+    <p className="mb-2.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
+      {live !== undefined && (
+        <span className={`size-1.5 rounded-full ${live ? "bg-live" : "bg-muted/50"}`} />
+      )}
+      {children}
+    </p>
+  );
+}
+
+function EqBars({ live, className }: { live: boolean; className?: string }) {
+  return (
+    <span className={`flex items-end gap-[3px] ${className ?? "h-3.5"}`} aria-hidden>
+      {[0, 1, 2].map((i) => (
+        <span
+          key={i}
+          data-live={live}
+          className="eq-bar w-[3px] rounded-full bg-live"
+          style={{ height: "100%", animationDelay: `${i * 150}ms`, animationDuration: `${0.9 + i * 0.15}s` }}
+        />
+      ))}
+    </span>
+  );
+}
+
+function Artwork({ url, kind, size, radius }: { url: string | null; kind: Kind; size: string; radius: string }) {
+  return url ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt="" className={`art shrink-0 object-cover ${size} ${radius}`} />
+  ) : (
+    <div className={`art grid shrink-0 place-items-center bg-surface-2 text-muted ${size} ${radius}`}>
+      <KindIcon kind={kind} className="size-5" />
+    </div>
+  );
+}
+
+function NameEditor({
+  name,
+  editing,
+  setEditing,
+  onRename,
+  className,
+}: {
+  name: string;
+  editing: boolean;
+  setEditing: (v: boolean) => void;
+  onRename: (name: string) => void;
+  className: string;
+}) {
+  if (!editing) return <p className={`truncate ${className}`}>{name}</p>;
+  return (
+    <EditInput
+      initial={name}
+      className={className}
+      onDone={(value, commit) => {
+        if (commit) onRename(value);
+        setEditing(false);
+      }}
+    />
+  );
+}
+
+/** Mounted only while editing, so its state initializes fresh each time. */
+function EditInput({
+  initial,
+  className,
+  onDone,
+}: {
+  initial: string;
+  className: string;
+  onDone: (value: string, commit: boolean) => void;
+}) {
+  const [draft, setDraft] = useState(initial);
+  return (
+    <input
+      autoFocus
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") onDone(draft, true);
+        if (e.key === "Escape") onDone(draft, false);
+      }}
+      onBlur={() => onDone(draft, true)}
+      className={`w-full rounded-lg bg-surface-2 px-2 py-0.5 text-base outline-none ${className}`}
+    />
+  );
+}
+
+function CardActions({
+  onEdit,
+  onDelete,
+}: {
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div className="flex shrink-0">
+      <button
+        aria-label="Rename"
+        onClick={onEdit}
+        className="press grid size-11 place-items-center rounded-full text-muted hover:text-foreground"
+      >
+        <Icon d={PATHS.pencil} className="size-3.5" />
+      </button>
+      <button
+        aria-label="Delete"
+        onClick={onDelete}
+        className="press -ml-1.5 grid size-11 place-items-center rounded-full text-muted hover:text-foreground"
+      >
+        <Icon d={PATHS.x} className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** The ON AIR deck: the one live session, elevated above everything else. */
+function Deck({
   session,
+  playing,
+  busy,
+  onRename,
+  onDelete,
+}: {
+  session: Session;
+  playing: NowPlaying | null;
+  busy: boolean;
+  onRename: (name: string) => void;
+  onDelete: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const position = playing ? playing.position_ms : session.position_ms;
+  const duration = playing?.duration_ms ?? session.duration_ms;
+  const progress = duration && duration > 0 ? Math.min(100, (position / duration) * 100) : null;
+  const isLive = !!playing && !playing.is_paused;
+
+  return (
+    // 28px outer = 12px artwork radius + 16px padding (concentric radii)
+    <div className="rise rounded-[28px] bg-surface p-4 shadow-[0_1px_0_oklch(1_0_0/0.06)_inset,0_12px_32px_-12px_oklch(0_0_0/0.8)]">
+      <div className="flex items-start gap-4">
+        <Artwork url={session.artwork_url} kind={session.kind} size="size-19" radius="rounded-xl" />
+        <div className="min-w-0 flex-1 pt-0.5">
+          <div className="flex items-start justify-between gap-1">
+            <NameEditor
+              name={session.name}
+              editing={editing}
+              setEditing={setEditing}
+              onRename={onRename}
+              className="font-display text-xl font-semibold leading-snug"
+            />
+            {isLive && <EqBars live className="mt-1.5 h-3.5 shrink-0" />}
+          </div>
+          <p className="mt-1 truncate text-sm text-muted">
+            {session.title}
+            {session.subtitle && session.subtitle !== session.name ? ` — ${session.subtitle}` : ""}
+          </p>
+          <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted">
+            <KindIcon kind={session.kind} className="size-3.5" />
+            {KIND_LABEL[session.kind]}
+            {playing && (
+              <>
+                <span aria-hidden>·</span>
+                {playing.is_paused ? "Paused" : "Playing"}
+                {playing.device_name ? ` on ${playing.device_name}` : ""}
+              </>
+            )}
+          </p>
+        </div>
+        <CardActions onEdit={() => setEditing(true)} onDelete={onDelete} />
+      </div>
+      <div className="mt-4 flex items-center gap-3">
+        <span className="font-mono text-xs tabular-nums text-muted">{fmtMs(position)}</span>
+        <div className="h-1 flex-1 overflow-hidden rounded-full bg-surface-2">
+          {progress !== null && (
+            <div
+              className="h-full rounded-full bg-live transition-[width] duration-1000 ease-linear"
+              style={{ width: `${progress}%` }}
+            />
+          )}
+        </div>
+        <span className="font-mono text-xs tabular-nums text-muted">
+          {duration ? fmtMs(duration) : "—"}
+        </span>
+      </div>
+      {busy && (
+        <div className="mt-3 flex justify-center">
+          <span className="size-4 animate-spin rounded-full border-2 border-line border-t-live" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A parked session on the shelf: quiet row, one tap to bring it on air. */
+function ShelfRow({
+  session,
+  index,
   busy,
   disabled,
   onActivate,
@@ -380,6 +644,7 @@ function SessionCard({
   onDelete,
 }: {
   session: Session;
+  index: number;
   busy: boolean;
   disabled: boolean;
   onActivate: () => void;
@@ -387,123 +652,41 @@ function SessionCard({
   onDelete: () => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(session.name);
-  const progress =
-    session.duration_ms && session.duration_ms > 0
-      ? Math.min(100, (session.position_ms / session.duration_ms) * 100)
-      : null;
 
   return (
-    <li
-      className={`rounded-2xl border p-3 transition ${
-        session.is_active
-          ? "border-[#1DB954]/60 bg-[#1DB954]/[0.07]"
-          : "border-neutral-800 bg-neutral-900/60"
-      }`}
-    >
-      <div className="flex items-center gap-3">
-        <button
-          onClick={onActivate}
-          disabled={disabled}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left active:scale-[0.99] transition disabled:opacity-60"
-        >
-          {session.artwork_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={session.artwork_url} alt="" className="size-14 shrink-0 rounded-lg" />
+    <li className="rise flex items-center" style={{ animationDelay: `${Math.min(index + 1, 6) * 90}ms` }}>
+      <button
+        onClick={onActivate}
+        disabled={disabled || editing}
+        className="press -mx-2 flex min-w-0 flex-1 items-center gap-3.5 rounded-2xl px-2 py-3 text-left disabled:opacity-50"
+      >
+        <Artwork url={session.artwork_url} kind={session.kind} size="size-12" radius="rounded-lg" />
+        <div className="min-w-0 flex-1">
+          <NameEditor
+            name={session.name}
+            editing={editing}
+            setEditing={setEditing}
+            onRename={onRename}
+            className="font-display text-base font-medium leading-snug"
+          />
+          <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted">
+            <KindIcon kind={session.kind} className="size-3 shrink-0" />
+            <span className="truncate">{session.title}</span>
+          </p>
+        </div>
+        <div className="shrink-0 text-right">
+          {busy ? (
+            <span className="inline-block size-4 animate-spin rounded-full border-2 border-line border-t-live" />
           ) : (
-            <div className="size-14 shrink-0 rounded-lg bg-neutral-800 grid place-items-center text-lg">
-              🎵
-            </div>
+            <>
+              <p className="font-mono text-xs tabular-nums text-muted">{fmtMs(session.position_ms)}</p>
+              <p className="mt-0.5 text-[11px] text-muted/70">{fmtRelative(session.updated_at)}</p>
+            </>
           )}
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              {session.is_active && (
-                <span className="size-2 shrink-0 rounded-full bg-[#1DB954] animate-pulse" />
-              )}
-              {editing ? (
-                <input
-                  autoFocus
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      onRename(draft);
-                      setEditing(false);
-                    }
-                    if (e.key === "Escape") setEditing(false);
-                  }}
-                  onBlur={() => {
-                    onRename(draft);
-                    setEditing(false);
-                  }}
-                  className="w-full rounded bg-neutral-800 px-2 py-0.5 text-sm font-semibold outline-none"
-                />
-              ) : (
-                <p className="truncate text-sm font-semibold">{session.name}</p>
-              )}
-            </div>
-            <p className="mt-0.5 truncate text-xs text-neutral-400">
-              {session.title}
-              {session.subtitle && session.subtitle !== session.name ? ` · ${session.subtitle}` : ""}
-            </p>
-            <p className="mt-1 flex items-center gap-1.5 text-[11px] text-neutral-500">
-              <span className="inline-flex items-center gap-1 rounded-full bg-neutral-800/80 px-1.5 py-px text-[10px] text-neutral-300">
-                <span aria-hidden>{KIND_BADGE[session.kind].icon}</span>
-                {KIND_BADGE[session.kind].label}
-              </span>
-              <span>
-                {fmtMs(session.position_ms)}
-                {session.duration_ms ? ` / ${fmtMs(session.duration_ms)}` : ""}
-              </span>
-              <span>· {fmtRelative(session.updated_at)}</span>
-            </p>
-          </div>
-          {busy && (
-            <div className="size-5 shrink-0 animate-spin rounded-full border-2 border-neutral-700 border-t-[#1DB954]" />
-          )}
-        </button>
-        <div className="flex shrink-0 flex-col gap-1">
-          <IconButton
-            label="Rename"
-            onClick={() => {
-              setDraft(session.name);
-              setEditing(true);
-            }}
-          >
-            ✎
-          </IconButton>
-          <IconButton label="Delete" onClick={onDelete}>
-            ✕
-          </IconButton>
         </div>
-      </div>
-      {progress !== null && (
-        <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-neutral-800">
-          <div className="h-full rounded-full bg-[#1DB954]/80" style={{ width: `${progress}%` }} />
-        </div>
-      )}
+      </button>
+      <CardActions onEdit={() => setEditing(true)} onDelete={onDelete} />
     </li>
-  );
-}
-
-function IconButton({
-  label,
-  onClick,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      aria-label={label}
-      onClick={onClick}
-      className="grid size-7 place-items-center rounded-full text-xs text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 transition"
-    >
-      {children}
-    </button>
   );
 }
 
@@ -524,40 +707,32 @@ function PasswordGate({ onGranted }: { onGranted: () => void }) {
       });
       onGranted();
     } catch {
-      setError("Wrong password");
+      setError("Wrong password. Try again.");
       setBusy(false);
     }
   };
 
   return (
-    <main className="flex-1 grid place-items-center p-6">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 text-center">
-        <Logo />
+    <main className="grid flex-1 place-items-center p-6">
+      <form onSubmit={submit} className="w-full max-w-sm space-y-5 text-center">
+        <Wordmark className="justify-center text-3xl" />
         <input
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="Password"
           autoFocus
-          className="w-full rounded-xl border border-neutral-800 bg-neutral-900 px-4 py-3 text-center outline-none focus:border-[#1DB954]"
+          className="h-13 w-full rounded-2xl border border-line bg-surface px-4 text-center text-base outline-none transition-[border-color] duration-150 focus:border-live"
         />
         {error && <p className="text-sm text-red-400">{error}</p>}
         <button
           type="submit"
           disabled={busy || !password}
-          className="w-full rounded-full bg-[#1DB954] py-3 font-semibold text-black disabled:opacity-50"
+          className="press h-13 w-full rounded-full bg-live font-display font-semibold text-background disabled:opacity-40"
         >
           Unlock
         </button>
       </form>
     </main>
-  );
-}
-
-function Logo({ small }: { small?: boolean }) {
-  return (
-    <h1 className={`font-bold tracking-tight ${small ? "text-xl" : "text-3xl"}`}>
-      Multi<span className="text-[#1DB954]">Spotify</span>
-    </h1>
   );
 }
