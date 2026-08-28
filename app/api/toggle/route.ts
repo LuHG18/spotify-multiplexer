@@ -15,6 +15,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const deviceId = typeof body.device_id === "string" ? body.device_id : null;
+    const deviceName = typeof body.device_name === "string" ? body.device_name : null;
 
     // listSessions orders active-first, then by updated_at DESC.
     const sessions = await listSessions();
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const result = await activateSession(target.id, deviceId);
+    const result = await activateSession(target.id, { deviceId, deviceName });
     if (!result.ok) {
       return NextResponse.json(
         { error: result.error, message: result.message },

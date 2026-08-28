@@ -78,8 +78,8 @@ When `APP_PASSWORD` is set, endpoints accept either the browser access cookie or
 
 - `GET /api/sessions` — list sessions
 - `POST /api/sessions` — save current playback as a new session (`{"name": "optional"}`)
-- `POST /api/sessions/:id/activate` — switch to a session (`{"device_id": "optional"}`)
-- `POST /api/toggle` — flip between the two most recently updated sessions (`{"device_id": "optional"}`); returns the newly active session name
+- `POST /api/sessions/:id/activate` — switch to a session (`{"device_id": "optional", "device_name": "optional"}`)
+- `POST /api/toggle` — flip between the two most recently updated sessions (`{"device_id": "optional", "device_name": "optional"}`); returns the newly active session name. `device_name` matches case-insensitively against device name or type (e.g. `"iphone"`); if the named device isn't available the request fails rather than playing elsewhere.
 - `PATCH /api/sessions/:id` — rename; `DELETE /api/sessions/:id` — delete
 - `GET /api/player` — now playing; `GET /api/devices` — available devices
 
@@ -88,7 +88,7 @@ When `APP_PASSWORD` is set, endpoints accept either the browser access cookie or
 Toggle sessions with one tap (Action Button, Back Tap, or a lock-screen widget):
 
 1. In the Shortcuts app, create a new Shortcut with a single **Get Contents of URL** action.
-2. URL: `https://spotify-multiplexer.vercel.app/api/toggle` — Method: **POST** — Headers: `Authorization` = `Bearer <your APP_PASSWORD>`.
+2. URL: `https://spotify-multiplexer.vercel.app/api/toggle` — Method: **POST** — Headers: `Authorization` = `Bearer <your APP_PASSWORD>` — Request Body: JSON with field `device_name` = `iphone` (so the toggle targets your phone instead of whatever device Spotify lists first, e.g. a TV).
 3. Optionally add a **Show Notification** action with the response to see which session became active.
 4. Bind it: Settings → Action Button, or Settings → Accessibility → Touch → Back Tap, or add the Shortcut to a lock-screen widget.
 

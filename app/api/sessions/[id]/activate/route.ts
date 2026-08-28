@@ -10,8 +10,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params;
     const body = await req.json().catch(() => ({}));
     const deviceId = typeof body.device_id === "string" ? body.device_id : null;
+    const deviceName = typeof body.device_name === "string" ? body.device_name : null;
 
-    const result = await activateSession(id, deviceId);
+    const result = await activateSession(id, { deviceId, deviceName });
     if (!result.ok) {
       return NextResponse.json(
         { error: result.error, message: result.message },

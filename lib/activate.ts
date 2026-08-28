@@ -20,6 +20,12 @@ export type ActivateResult =
   | { ok: true; session: SessionRow; sessions: SessionRow[] }
   | { ok: false; status: number; error: string; message: string };
 
+export interface DevicePreference {
+  deviceId?: string | null;
+  /** Case-insensitive substring match against device name or type, e.g. "iphone". */
+  deviceName?: string | null;
+}
+
 /**
  * The core toggle: snapshot whatever is currently playing into the
  * currently-active session (if it still matches), then start the target
@@ -29,7 +35,7 @@ export type ActivateResult =
  */
 export async function activateSession(
   targetId: string,
-  requestedDeviceId?: string | null
+  { deviceId: requestedDeviceId, deviceName }: DevicePreference = {}
 ): Promise<ActivateResult> {
   const target = await getSession(targetId);
   if (!target) {
@@ -52,8 +58,28 @@ export async function activateSession(
     }
   }
 
-  // 2. Pick a target device: explicit choice > currently active > first available.
+  // 2. Pick a target device: explicit id > name match > currently active > first available.
   let deviceId: string | null = requestedDeviceId ?? null;
+  if (!deviceId && deviceName) {
+    const wanted = deviceName.toLowerCase();
+    const devices = await getDevices();
+    const match = devices.find(
+      (d) =>
+        !d.is_restricted &&
+        (d.name.toLowerCase().includes(wanted) || d.type.toLowerCase().includes(wanted))
+    );
+    if (!match) {
+      // A named device was requested; playing somewhere else instead would be
+      // worse than failing, so don't fall through to another device.
+      return {
+        ok: false,
+        status: 409,
+        error: "no_device",
+        message: `No Spotify device matching "${deviceName}" is available. Open Spotify on it, then retry.`,
+      };
+    }
+    deviceId = match.id;
+  }
   if (!deviceId) deviceId = pb?.device?.id ?? null;
   if (!deviceId) {
     const devices = await getDevices();
