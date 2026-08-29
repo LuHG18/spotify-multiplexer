@@ -255,10 +255,10 @@ export default function Home() {
         body: JSON.stringify(body),
       });
       setSessions(data.sessions);
-      showToast(`Switched to “${data.active}”`);
+      showToast(`Rotated to “${data.active}”`);
       setTimeout(refreshPlayer, 800);
     } catch (e) {
-      showToast(e instanceof Error ? e.message : "Failed to swap");
+      showToast(e instanceof Error ? e.message : "Failed to rotate");
       refreshDevices();
     } finally {
       setSwapping(false);
@@ -442,7 +442,7 @@ export default function Home() {
             ) : (
               <Icon d={PATHS.swap} className="size-4" />
             )}
-            Swap
+            Rotate
           </button>
         </div>
       </div>

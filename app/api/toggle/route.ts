@@ -5,9 +5,8 @@ import { errorResponse } from "@/lib/api-utils";
 import { listSessions } from "@/lib/db";
 
 /**
- * One-tap toggle for iOS Shortcuts / Raycast: flip between the two most
- * recently updated sessions. If a session is active, switch to the most
- * recently updated one that isn't; otherwise resume the most recent session.
+ * Rotate the queue: if a session is active, start the least-recently-updated
+ * other session (round-robin). Otherwise resume the most recently updated one.
  */
 export async function POST(req: NextRequest) {
   const denied = await requireAccess();
@@ -27,7 +26,10 @@ export async function POST(req: NextRequest) {
     }
 
     const active = sessions.find((s) => s.is_active) ?? null;
-    const target = active ? sessions.find((s) => !s.is_active) ?? null : sessions[0];
+    // listSessions is active-first then updated_at DESC, so the last non-active
+    // row is the least recently updated — the next in a round-robin queue.
+    const parked = sessions.filter((s) => !s.is_active);
+    const target = active ? parked.at(-1) ?? null : sessions[0];
     if (!target) {
       return NextResponse.json(
         { error: "no_other_session", message: "Only one session exists — nothing to toggle to." },
