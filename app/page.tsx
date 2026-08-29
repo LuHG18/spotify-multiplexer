@@ -58,6 +58,13 @@ function fmtRelative(iso: string): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
+function matchesSession(playing: NowPlaying, session: Session): boolean {
+  return (
+    (!!playing.context_uri && playing.context_uri === session.context_uri) ||
+    (!!playing.item_uri && playing.item_uri === session.item_uri)
+  );
+}
+
 function fmtMs(ms: number): string {
   const s = Math.floor(ms / 1000);
   const h = Math.floor(s / 3600);
@@ -342,12 +349,8 @@ export default function Home() {
 
   const active = sessions.find((s) => s.is_active) ?? null;
   const shelf = sessions.filter((s) => !s.is_active);
-  // Live playback only decorates the deck when Spotify is actually on its content
-  const liveMatch =
-    !!playing &&
-    !!active &&
-    ((!!playing.context_uri && playing.context_uri === active.context_uri) ||
-      (!!playing.item_uri && playing.item_uri === active.item_uri));
+  const liveMatch = !!playing && !!active && matchesSession(playing, active);
+  const unsaved = playing && !sessions.some((s) => matchesSession(playing, s));
 
   return (
     <main className="mx-auto w-full max-w-lg flex-1 px-5 pb-40">
@@ -370,7 +373,14 @@ export default function Home() {
         </select>
       </header>
 
-      {sessions.length === 0 ? (
+      {unsaved && (
+        <section aria-label="Unsaved playback" className={sessions.length === 0 ? "" : "mb-8"}>
+          <Eyebrow live={!playing.is_paused}>Playing now — unsaved</Eyebrow>
+          <UnsavedNow playing={playing} saving={saving} onSave={saveCurrent} />
+        </section>
+      )}
+
+      {sessions.length === 0 && !unsaved ? (
         <div className="rise mt-20 space-y-3 text-center">
           <p className="font-display text-2xl font-semibold text-foreground">
             Nothing on the shelf yet.
@@ -581,6 +591,39 @@ function CardActions({
         className="press -ml-1.5 grid size-11 place-items-center rounded-full text-muted hover:text-foreground"
       >
         <Icon d={PATHS.x} className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+function UnsavedNow({
+  playing,
+  saving,
+  onSave,
+}: {
+  playing: NowPlaying;
+  saving: boolean;
+  onSave: () => void;
+}) {
+  return (
+    <div className="rise flex items-center gap-3.5 rounded-[28px] border border-dashed border-line bg-surface/50 p-4">
+      <Artwork url={playing.artwork_url} kind={playing.kind} size="size-16" radius="rounded-xl" />
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-display text-lg font-semibold leading-snug">{playing.title}</p>
+        <p className="mt-0.5 truncate text-sm text-muted">{playing.subtitle}</p>
+        <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted">
+          <KindIcon kind={playing.kind} className="size-3.5" />
+          {playing.is_paused ? "Paused" : "Playing"}
+          {playing.device_name ? ` on ${playing.device_name}` : ""}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onSave}
+        disabled={saving}
+        className="press h-11 shrink-0 rounded-full bg-live px-4 font-display text-sm font-semibold text-background disabled:opacity-40"
+      >
+        {saving ? "Saving…" : "Save"}
       </button>
     </div>
   );
