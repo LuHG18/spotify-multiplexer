@@ -51,6 +51,12 @@ body {
   scale: 0.96;
 }
 
+.swipe-snap {
+  transition-property: transform;
+  transition-duration: 220ms;
+  transition-timing-function: var(--ease-swift);
+}
+
 /* Artwork gets a neutral 1px inner outline for consistent edge depth */
 .art {
   outline: 1px solid oklch(1 0 0 / 0.1);

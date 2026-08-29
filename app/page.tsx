@@ -153,6 +153,7 @@ export default function Home() {
   const [saving, setSaving] = useState(false);
   const [swapping, setSwapping] = useState(false);
   const [controlling, setControlling] = useState(false);
+  const [openDeleteId, setOpenDeleteId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -319,8 +320,9 @@ export default function Home() {
     }
   };
 
-  const remove = async (session: Session) => {
-    if (!confirm(`Delete session "${session.name}"?`)) return;
+  const remove = async (session: Session, confirmFirst = true) => {
+    if (confirmFirst && !confirm(`Delete session "${session.name}"?`)) return;
+    setOpenDeleteId(null);
     setSessions((prev) => prev.filter((s) => s.id !== session.id));
     try {
       await api(`/api/sessions/${session.id}`, { method: "DELETE" });
@@ -437,9 +439,11 @@ export default function Home() {
                     index={i}
                     busy={busyId === s.id}
                     disabled={busyId !== null}
+                    revealed={openDeleteId === s.id}
+                    onReveal={(open) => setOpenDeleteId(open ? s.id : null)}
                     onActivate={() => activate(s)}
                     onRename={(name) => rename(s, name)}
-                    onDelete={() => remove(s)}
+                    onDelete={() => remove(s, false)}
                   />
                 ))}
               </ul>
@@ -740,12 +744,16 @@ function Deck({
   );
 }
 
-/** A parked session on the shelf: quiet row, one tap to bring it on air. */
+const DELETE_W = 88;
+
+/** A parked session on the shelf: swipe left to reveal delete, tap to play. */
 function ShelfRow({
   session,
   index,
   busy,
   disabled,
+  revealed,
+  onReveal,
   onActivate,
   onRename,
   onDelete,
@@ -754,47 +762,121 @@ function ShelfRow({
   index: number;
   busy: boolean;
   disabled: boolean;
+  revealed: boolean;
+  onReveal: (open: boolean) => void;
   onActivate: () => void;
   onRename: (name: string) => void;
   onDelete: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const startX = useRef(0);
+  const startY = useRef(0);
+  const origin = useRef(0);
+  const axis = useRef<"none" | "x" | "y">("none");
+  const lastDx = useRef(0);
+  const [dx, setDx] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const offset = dragging ? dx : revealed ? -DELETE_W : 0;
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (editing) return;
+    startX.current = e.clientX;
+    startY.current = e.clientY;
+    origin.current = revealed ? -DELETE_W : 0;
+    axis.current = "none";
+    lastDx.current = origin.current;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (editing) return;
+    const mx = e.clientX - startX.current;
+    const my = e.clientY - startY.current;
+    if (axis.current === "none") {
+      if (Math.abs(mx) < 10 && Math.abs(my) < 10) return;
+      axis.current = Math.abs(mx) >= Math.abs(my) ? "x" : "y";
+      if (axis.current === "x") setDragging(true);
+    }
+    if (axis.current !== "x") return;
+    const next = Math.min(0, Math.max(-DELETE_W, origin.current + mx));
+    lastDx.current = next;
+    setDx(next);
+  };
+
+  const onPointerUp = () => {
+    if (axis.current === "x") {
+      const open = lastDx.current < -DELETE_W / 2;
+      onReveal(open);
+      setDx(open ? -DELETE_W : 0);
+    } else if (axis.current === "none" && !disabled && !editing && !revealed) {
+      onActivate();
+    } else if (revealed && axis.current === "none") {
+      onReveal(false);
+    }
+    axis.current = "none";
+    setDragging(false);
+  };
 
   return (
-    <li className="rise flex items-center" style={{ animationDelay: `${Math.min(index + 1, 6) * 90}ms` }}>
+    <li
+      className="rise relative overflow-hidden"
+      style={{ animationDelay: `${Math.min(index + 1, 6) * 90}ms` }}
+    >
       <button
-        onClick={onActivate}
-        disabled={disabled || editing}
-        className="press -mx-2 flex min-w-0 flex-1 items-center gap-3.5 rounded-2xl px-2 py-3 text-left disabled:opacity-50"
+        type="button"
+        onClick={onDelete}
+        className="absolute inset-y-0 right-0 grid w-[88px] place-items-center bg-red-600 text-sm font-semibold text-white"
+        tabIndex={revealed ? 0 : -1}
       >
-        <Artwork url={session.artwork_url} kind={session.kind} size="size-12" radius="rounded-lg" />
-        <div className="min-w-0 flex-1">
-          <NameEditor
-            name={session.name}
-            editing={editing}
-            setEditing={setEditing}
-            onRename={onRename}
-            className="font-display text-base font-medium leading-snug"
-          />
-          <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted">
-            <KindIcon kind={session.kind} className="size-3 shrink-0" />
-            <span className="truncate">{session.title}</span>
-          </p>
-        </div>
-        <div className="shrink-0 text-right">
-          {busy ? (
-            <span className="inline-block size-4 animate-spin rounded-full border-2 border-line border-t-live" />
-          ) : (
-            <>
-              <p className="font-mono text-xs tabular-nums text-muted">{fmtMs(session.position_ms)}</p>
-              <p className="mt-0.5 text-[11px] text-muted/70">
-                {fmtAge(session.created_at)} · {fmtRelative(session.updated_at)}
-              </p>
-            </>
-          )}
-        </div>
+        Delete
       </button>
-      <CardActions onEdit={() => setEditing(true)} onDelete={onDelete} />
+      <div
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        className={`relative z-10 flex items-center bg-background ${dragging ? "" : "swipe-snap"}`}
+        style={{ transform: `translateX(${offset}px)`, touchAction: "pan-y" }}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-3.5 py-3">
+          <Artwork url={session.artwork_url} kind={session.kind} size="size-12" radius="rounded-lg" />
+          <div className="min-w-0 flex-1">
+            <NameEditor
+              name={session.name}
+              editing={editing}
+              setEditing={setEditing}
+              onRename={onRename}
+              className="font-display text-base font-medium leading-snug"
+            />
+            <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted">
+              <KindIcon kind={session.kind} className="size-3 shrink-0" />
+              <span className="truncate">{session.title}</span>
+            </p>
+          </div>
+          <div className="shrink-0 text-right">
+            {busy ? (
+              <span className="inline-block size-4 animate-spin rounded-full border-2 border-line border-t-live" />
+            ) : (
+              <>
+                <p className="font-mono text-xs tabular-nums text-muted">{fmtMs(session.position_ms)}</p>
+                <p className="mt-0.5 text-[11px] text-muted/70">
+                  {fmtAge(session.created_at)} · {fmtRelative(session.updated_at)}
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+        <button
+          aria-label="Rename"
+          onClick={(e) => {
+            e.stopPropagation();
+            setEditing(true);
+          }}
+          className="press grid size-11 shrink-0 place-items-center rounded-full text-muted hover:text-foreground"
+        >
+          <Icon d={PATHS.pencil} className="size-3.5" />
+        </button>
+      </div>
     </li>
   );
 }
