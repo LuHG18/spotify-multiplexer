@@ -104,6 +104,8 @@ const PATHS = {
     "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3ZM19 10v2a7 7 0 0 1-14 0v-2M12 19v3",
   audiobook: "M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2V3Zm20 0h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7V3Z",
   swap: "M8 3 4 7l4 4M4 7h16m-4 14 4-4-4-4m4 4H4",
+  play: "M8 5.14v13.72L19 12 8 5.14Z",
+  pause: "M7 5h3v14H7V5Zm7 0h3v14h-3V5Z",
   pencil:
     "M21.17 6.83a2.85 2.85 0 0 0-4-4L3.5 16.5 2 22l5.5-1.5L21.17 6.83ZM15 5l4 4",
   x: "M18 6 6 18M6 6l12 12",
@@ -128,6 +130,7 @@ export default function Home() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [swapping, setSwapping] = useState(false);
+  const [controlling, setControlling] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -218,6 +221,26 @@ export default function Home() {
       refreshDevices();
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const controlPlayer = async (action: "pause" | "resume") => {
+    if (controlling || busyId) return;
+    setControlling(true);
+    try {
+      const body = deviceId !== "auto" ? { action, device_id: deviceId } : { action };
+      await api("/api/player/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      setPlaying((prev) => (prev ? { ...prev, is_paused: action === "pause" } : prev));
+      setTimeout(refreshPlayer, 600);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Playback control failed");
+      refreshDevices();
+    } finally {
+      setControlling(false);
     }
   };
 
@@ -364,7 +387,14 @@ export default function Home() {
               <Deck
                 session={active}
                 playing={liveMatch ? playing : null}
-                busy={busyId === active.id}
+                busy={busyId === active.id || controlling}
+                onTransport={() => {
+                  if (liveMatch && playing) {
+                    controlPlayer(playing.is_paused ? "resume" : "pause");
+                  } else {
+                    activate(active);
+                  }
+                }}
                 onRename={(name) => rename(active, name)}
                 onDelete={() => remove(active)}
               />
@@ -561,12 +591,14 @@ function Deck({
   session,
   playing,
   busy,
+  onTransport,
   onRename,
   onDelete,
 }: {
   session: Session;
   playing: NowPlaying | null;
   busy: boolean;
+  onTransport: () => void;
   onRename: (name: string) => void;
   onDelete: () => void;
 }) {
@@ -580,7 +612,22 @@ function Deck({
     // 28px outer = 12px artwork radius + 16px padding (concentric radii)
     <div className="rise rounded-[28px] bg-surface p-4 shadow-[0_1px_0_oklch(1_0_0/0.06)_inset,0_12px_32px_-12px_oklch(0_0_0/0.8)]">
       <div className="flex items-start gap-4">
-        <Artwork url={session.artwork_url} kind={session.kind} size="size-19" radius="rounded-xl" />
+        <div className="relative shrink-0">
+          <Artwork url={session.artwork_url} kind={session.kind} size="size-19" radius="rounded-xl" />
+          <button
+            type="button"
+            aria-label={isLive ? "Pause" : "Play"}
+            onClick={onTransport}
+            disabled={busy}
+            className="press absolute inset-0 grid place-items-center rounded-xl bg-black/45 text-foreground disabled:opacity-50"
+          >
+            {busy ? (
+              <span className="size-5 animate-spin rounded-full border-2 border-foreground/30 border-t-foreground" />
+            ) : (
+              <Icon d={isLive ? PATHS.pause : PATHS.play} filled className="size-7" />
+            )}
+          </button>
+        </div>
         <div className="min-w-0 flex-1 pt-0.5">
           <div className="flex items-start justify-between gap-1">
             <NameEditor

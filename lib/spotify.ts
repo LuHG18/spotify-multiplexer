@@ -145,6 +145,12 @@ export async function pause(deviceId: string | null): Promise<void> {
   await spotifyFetch(`/me/player/pause${qs}`, { method: "PUT" });
 }
 
+/** Resume whatever Spotify already has loaded (play with no body). */
+export async function resume(deviceId: string | null): Promise<void> {
+  const qs = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
+  await spotifyFetch(`/me/player/play${qs}`, { method: "PUT" });
+}
+
 /**
  * Audiobooks surface in the player API as ordinary show/episode URIs, so the
  * only reliable way to tell them apart from podcasts is asking the audiobooks
