@@ -18,13 +18,13 @@ const bricolage = Bricolage_Grotesque({
 });
 
 export const metadata: Metadata = {
-  title: "MultiSpotify",
+  title: "Q'd",
   description: "Toggle Spotify between saved listening sessions without losing your place.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "MultiSpotify",
+    title: "Q'd",
   },
   icons: {
     apple: "/apple-touch-icon.png",

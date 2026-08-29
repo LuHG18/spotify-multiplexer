@@ -1,4 +1,4 @@
-# MultiSpotify
+# Q'd
 
 Save multiple Spotify listening sessions — music, podcasts, audiobooks — and toggle the real Spotify app between them without losing your place. Works with the Spotify desktop app and the Spotify iOS app via Spotify Connect; this app never plays audio itself.
 

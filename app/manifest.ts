@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "MultiSpotify",
-    short_name: "MultiSpotify",
+    name: "Q'd",
+    short_name: "Q'd",
     description: "Toggle Spotify between saved listening sessions without losing your place.",
     start_url: "/",
     display: "standalone",
