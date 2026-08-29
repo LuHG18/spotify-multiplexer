@@ -493,7 +493,7 @@ export default function Home() {
 function Wordmark({ className }: { className?: string }) {
   return (
     <h1 className={`flex items-baseline gap-px font-display font-bold tracking-tight ${className ?? ""}`}>
-      Q<span className="text-live">'d</span>
+      Q<span className="text-live">&apos;d</span>
     </h1>
   );
 }
