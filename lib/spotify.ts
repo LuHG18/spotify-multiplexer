@@ -210,3 +210,40 @@ export function playbackToSnapshot(pb: PlaybackState): Omit<SessionInput, "name"
     artwork_url: artwork,
   };
 }
+
+/**
+ * Name a new session from playback context — playlist/album/show title —
+ * without extra product APIs. Playlist name is one Spotify lookup at save time.
+ */
+export async function deriveSessionName(
+  snap: Omit<SessionInput, "name">,
+  pb: PlaybackState
+): Promise<string> {
+  if (snap.kind === "audiobook") {
+    return snap.subtitle || snap.title || "Audiobook";
+  }
+  if (snap.kind === "podcast") {
+    return snap.subtitle || snap.title || "Podcast";
+  }
+
+  const ctx = snap.context_uri ?? "";
+  if (ctx.startsWith("spotify:playlist:")) {
+    const id = ctx.split(":")[2];
+    if (id) {
+      try {
+        const data = (await spotifyFetch(`/playlists/${id}?fields=name`)) as { name?: string };
+        if (data?.name?.trim()) return data.name.trim();
+      } catch {
+        /* private playlists may 403 without extra scopes — fall through */
+      }
+    }
+  }
+
+  if (ctx.startsWith("spotify:album:")) {
+    const album: string | undefined = pb?.item?.album?.name;
+    if (album?.trim()) return album.trim();
+  }
+
+  if (snap.title && snap.subtitle) return `${snap.title} — ${snap.subtitle}`;
+  return snap.subtitle || snap.title || "New session";
+}

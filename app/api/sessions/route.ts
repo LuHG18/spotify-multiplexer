@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAccess } from "@/lib/access";
 import { errorResponse } from "@/lib/api-utils";
 import { createSession, listSessions, setActiveSession } from "@/lib/db";
-import { getPlayback, isAudiobookShow, playbackToSnapshot } from "@/lib/spotify";
+import { deriveSessionName, getPlayback, isAudiobookShow, playbackToSnapshot } from "@/lib/spotify";
 
 export async function GET() {
   const denied = await requireAccess();
@@ -37,9 +37,7 @@ export async function POST(req: NextRequest) {
     }
     const name: string =
       (typeof body.name === "string" && body.name.trim()) ||
-      snap.subtitle ||
-      snap.title ||
-      "New session";
+      (await deriveSessionName(snap, pb));
     const session = await createSession({ ...snap, name });
     // What's playing now is by definition the active session
     await setActiveSession(session.id);
