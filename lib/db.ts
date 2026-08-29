@@ -17,12 +17,13 @@ export interface SessionRow {
   subtitle: string | null;
   artwork_url: string | null;
   is_active: boolean;
+  created_at: string;
   updated_at: string;
 }
 
 const SESSION_COLS = `id, name, kind, context_uri, item_uri,
   position_ms::float8 AS position_ms, duration_ms::float8 AS duration_ms,
-  shuffle, title, subtitle, artwork_url, is_active, updated_at`;
+  shuffle, title, subtitle, artwork_url, is_active, created_at, updated_at`;
 
 export async function listSessions(): Promise<SessionRow[]> {
   const rows = await sql.query(

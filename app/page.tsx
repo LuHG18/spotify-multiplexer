@@ -17,6 +17,7 @@ interface Session {
   subtitle: string | null;
   artwork_url: string | null;
   is_active: boolean;
+  created_at: string;
   updated_at: string;
 }
 
@@ -56,6 +57,20 @@ function fmtRelative(iso: string): string {
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
+}
+
+/** Age since first created — compact, distinct from last-listened recency. */
+function fmtAge(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const m = Math.max(0, Math.floor(diff / 60_000));
+  if (m < 60) return `${Math.max(1, m)}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h`;
+  const d = Math.floor(h / 24);
+  if (d < 14) return `${d}d`;
+  const w = Math.floor(d / 7);
+  if (w < 8) return `${w}w`;
+  return `${Math.floor(d / 30)}mo`;
 }
 
 function matchesSession(playing: NowPlaying, session: Session): boolean {
@@ -689,6 +704,8 @@ function Deck({
           <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted">
             <KindIcon kind={session.kind} className="size-3.5" />
             {KIND_LABEL[session.kind]}
+            <span aria-hidden>·</span>
+            {fmtAge(session.created_at)} old
             {playing && (
               <>
                 <span aria-hidden>·</span>
@@ -770,7 +787,9 @@ function ShelfRow({
           ) : (
             <>
               <p className="font-mono text-xs tabular-nums text-muted">{fmtMs(session.position_ms)}</p>
-              <p className="mt-0.5 text-[11px] text-muted/70">{fmtRelative(session.updated_at)}</p>
+              <p className="mt-0.5 text-[11px] text-muted/70">
+                {fmtAge(session.created_at)} · {fmtRelative(session.updated_at)}
+              </p>
             </>
           )}
         </div>
