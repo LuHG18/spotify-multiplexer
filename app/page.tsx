@@ -92,7 +92,15 @@ function fmtMs(ms: number): string {
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
-  const data = await res.json().catch(() => ({}));
+  const text = await res.text();
+  let data: { message?: string; error?: string } = {};
+  if (text.trim()) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160) || `Request failed (${res.status})`);
+    }
+  }
   if (!res.ok) {
     const err = new Error(data.message || data.error || `Request failed (${res.status})`);
     (err as Error & { code?: string }).code = data.error;

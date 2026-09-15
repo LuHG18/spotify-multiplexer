@@ -17,6 +17,39 @@ export class NotConnectedError extends Error {
   }
 }
 
+function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
+  const trimmed = text.trim();
+  if (!trimmed) return { ok: true, value: null };
+  try {
+    return { ok: true, value: JSON.parse(trimmed) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function snippet(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 180);
+}
+
+async function readTokenJson(res: Response): Promise<{ access_token: string; refresh_token?: string; expires_in: number }> {
+  const text = await res.text();
+  const parsed = parseJson(text);
+  if (!res.ok) {
+    const msg =
+      (parsed.ok && parsed.value && typeof parsed.value === "object"
+        ? (parsed.value as { error_description?: string; error?: string }).error_description ||
+          (parsed.value as { error?: string }).error
+        : null) ||
+      snippet(text) ||
+      `Token request failed (${res.status})`;
+    throw new SpotifyError(res.status, msg);
+  }
+  if (!parsed.ok || !parsed.value || typeof parsed.value !== "object") {
+    throw new SpotifyError(res.status, snippet(text) || "Token response was not JSON");
+  }
+  return parsed.value as { access_token: string; refresh_token?: string; expires_in: number };
+}
+
 function basicAuthHeader(): string {
   const id = process.env.SPOTIFY_CLIENT_ID!;
   const secret = process.env.SPOTIFY_CLIENT_SECRET!;
@@ -36,10 +69,7 @@ export async function exchangeCodeForTokens(code: string, redirectUri: string): 
       redirect_uri: redirectUri,
     }),
   });
-  if (!res.ok) {
-    throw new SpotifyError(res.status, `Token exchange failed: ${await res.text()}`);
-  }
-  const data = await res.json();
+  const data = await readTokenJson(res);
   const expiresAt = new Date(Date.now() + (data.expires_in - 60) * 1000);
   await saveSpotifyAuth(data.refresh_token, data.access_token, expiresAt);
 }
@@ -67,12 +97,8 @@ export async function getAccessToken(): Promise<string> {
       refresh_token: auth.refresh_token,
     }),
   });
-  if (!res.ok) {
-    throw new SpotifyError(res.status, `Token refresh failed: ${await res.text()}`);
-  }
-  const data = await res.json();
+  const data = await readTokenJson(res);
   const expiresAt = new Date(Date.now() + (data.expires_in - 60) * 1000);
-  // Spotify only sometimes rotates the refresh token
   await saveSpotifyAuth(data.refresh_token ?? auth.refresh_token, data.access_token, expiresAt);
   return data.access_token;
 }
@@ -82,21 +108,34 @@ async function spotifyFetch(path: string, init?: RequestInit): Promise<unknown> 
   const res = await fetch(`${API}${path}`, {
     ...init,
     headers: {
+      Accept: "application/json",
       ...(init?.headers ?? {}),
       Authorization: `Bearer ${token}`,
     },
     cache: "no-store",
   });
-  if (res.status === 204) return null;
-  const text = await res.text();
-  if (!res.ok) {
-    let message = text;
-    try {
-      message = JSON.parse(text)?.error?.message ?? text;
-    } catch {}
-    throw new SpotifyError(res.status, message || `Spotify API error ${res.status}`);
+  // Play/pause/transfer often return 204 or 202 with an empty or non-JSON body.
+  if (res.status === 204 || res.status === 202) {
+    await res.text().catch(() => "");
+    return null;
   }
-  return text ? JSON.parse(text) : null;
+  const text = await res.text();
+  const parsed = parseJson(text);
+  if (!res.ok) {
+    const fromJson =
+      parsed.ok && parsed.value && typeof parsed.value === "object"
+        ? (parsed.value as { error?: { message?: string } }).error?.message
+        : null;
+    throw new SpotifyError(
+      res.status,
+      fromJson || snippet(text) || `Spotify API error ${res.status}`
+    );
+  }
+  if (parsed.ok) return parsed.value;
+  // Successful PUT/POST with a non-JSON body (e.g. "OK") is still success.
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (method !== "GET") return null;
+  throw new SpotifyError(res.status, snippet(text) || "Invalid Spotify response");
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */

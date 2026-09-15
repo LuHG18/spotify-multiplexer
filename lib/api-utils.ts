@@ -30,9 +30,12 @@ export function errorResponse(e: unknown): NextResponse {
       { status: e.status >= 500 ? 502 : e.status }
     );
   }
+  const message = e instanceof Error ? e.message : "Unknown error";
+  // Never leak raw JSON.parse failures ("Unexpected token 'T'") to the UI.
+  const safe =
+    /unexpected token/i.test(message)
+      ? "Spotify sent a response we could not read. Open Spotify on your phone and try again."
+      : message;
   console.error(e);
-  return NextResponse.json(
-    { error: "internal", message: e instanceof Error ? e.message : "Unknown error" },
-    { status: 500 }
-  );
+  return NextResponse.json({ error: "internal", message: safe }, { status: 500 });
 }
