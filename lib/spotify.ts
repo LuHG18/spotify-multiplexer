@@ -70,6 +70,9 @@ export async function exchangeCodeForTokens(code: string, redirectUri: string): 
     }),
   });
   const data = await readTokenJson(res);
+  if (!data.refresh_token) {
+    throw new SpotifyError(res.status, "Spotify did not return a refresh token");
+  }
   const expiresAt = new Date(Date.now() + (data.expires_in - 60) * 1000);
   await saveSpotifyAuth(data.refresh_token, data.access_token, expiresAt);
 }
