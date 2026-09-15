@@ -156,6 +156,7 @@ export default function Home() {
   const [openDeleteId, setOpenDeleteId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearedTvPref = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -180,7 +181,21 @@ export default function Home() {
   const refreshDevices = useCallback(async () => {
     try {
       const data = await api<{ devices: Device[] }>("/api/devices");
-      setDevices(data.devices.filter((d) => !d.is_restricted));
+      const list = data.devices.filter((d) => !d.is_restricted);
+      setDevices(list);
+      // One-time: an earlier bug persisted the Fire TV id. Drop TV/cast
+      // selections so Auto (iPhone first) takes over.
+      if (!clearedTvPref.current) {
+        clearedTvPref.current = true;
+        setDeviceId((current) => {
+          const selected = list.find((d) => d.id === current);
+          if (selected && /^(tv|avr|stb|castvideo|audiodongle|gameconsole)$/i.test(selected.type)) {
+            localStorage.setItem("ms_device", "auto");
+            return "auto";
+          }
+          return current;
+        });
+      }
     } catch {
       /* non-fatal */
     }
@@ -212,7 +227,10 @@ export default function Home() {
   useEffect(() => {
     if (!connected) return;
     const tick = () => {
-      if (document.visibilityState === "visible") refreshPlayer();
+      if (document.visibilityState === "visible") {
+        refreshPlayer();
+        refreshDevices();
+      }
     };
     const iv = setInterval(tick, 5000);
     document.addEventListener("visibilitychange", tick);
@@ -220,22 +238,26 @@ export default function Home() {
       clearInterval(iv);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [connected, refreshPlayer]);
+  }, [connected, refreshPlayer, refreshDevices]);
 
   const pickDevice = (id: string) => {
     setDeviceId(id);
     localStorage.setItem("ms_device", id);
   };
 
+  const deviceChoiceValid = deviceId === "auto" || devices.some((d) => d.id === deviceId);
+  const deviceBody = () =>
+    deviceChoiceValid && deviceId !== "auto" ? { device_id: deviceId } : {};
+
   const activate = async (session: Session) => {
     if (busyId) return;
     setBusyId(session.id);
     try {
-      const body = deviceId !== "auto" ? { device_id: deviceId } : {};
+      refreshDevices();
       const data = await api<{ sessions: Session[] }>(`/api/sessions/${session.id}/activate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(deviceBody()),
       });
       setSessions(data.sessions);
       setTimeout(refreshPlayer, 800);
@@ -247,19 +269,25 @@ export default function Home() {
     }
   };
 
-  const controlPlayer = async (action: "pause" | "resume") => {
+  const controlPlayer = async (action: "pause" | "resume", session?: Session) => {
     if (controlling || busyId) return;
     setControlling(true);
     try {
-      const body = deviceId !== "auto" ? { action, device_id: deviceId } : { action };
       await api("/api/player/control", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ action }),
       });
       setPlaying((prev) => (prev ? { ...prev, is_paused: action === "pause" } : prev));
       setTimeout(refreshPlayer, 600);
     } catch (e) {
+      // Resume often 404s when Spotify has no "active" player — start the
+      // session instead of leaving the play button dead.
+      if (action === "resume" && session) {
+        setControlling(false);
+        await activate(session);
+        return;
+      }
       showToast(e instanceof Error ? e.message : "Playback control failed");
       refreshDevices();
     } finally {
@@ -271,11 +299,10 @@ export default function Home() {
     if (swapping || busyId) return;
     setSwapping(true);
     try {
-      const body = deviceId !== "auto" ? { device_id: deviceId } : {};
       const data = await api<{ active: string; sessions: Session[] }>("/api/toggle", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(deviceBody()),
       });
       setSessions(data.sessions);
       showToast(`Rotated to “${data.active}”`);
@@ -374,17 +401,17 @@ export default function Home() {
       <header className="flex items-center justify-between pb-6 pt-[max(1.25rem,env(safe-area-inset-top))]">
         <Wordmark className="text-lg" />
         <select
-          value={deviceId}
+          value={deviceChoiceValid ? deviceId : "auto"}
           onChange={(e) => pickDevice(e.target.value)}
           onFocus={refreshDevices}
-          className="h-9 max-w-[45%] truncate rounded-full border border-line bg-surface px-3 text-xs text-muted"
+          className="h-9 max-w-[50%] truncate rounded-full border border-line bg-surface px-3 text-xs text-muted"
           aria-label="Playback device"
         >
-          <option value="auto">Auto device</option>
+          <option value="auto">iPhone if available</option>
           {devices.map((d) => (
             <option key={d.id} value={d.id}>
               {d.name}
-              {d.is_active ? " — active" : ""}
+              {d.type === "Smartphone" ? "" : ` (${d.type})`}
             </option>
           ))}
         </select>
@@ -416,8 +443,10 @@ export default function Home() {
                 playing={liveMatch ? playing : null}
                 busy={busyId === active.id || controlling}
                 onTransport={() => {
-                  if (liveMatch && playing) {
-                    controlPlayer(playing.is_paused ? "resume" : "pause");
+                  if (liveMatch && playing && !playing.is_paused) {
+                    controlPlayer("pause");
+                  } else if (liveMatch && playing?.is_paused) {
+                    controlPlayer("resume", active);
                   } else {
                     activate(active);
                   }

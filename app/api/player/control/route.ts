@@ -8,11 +8,12 @@ export async function POST(req: NextRequest) {
   if (denied) return denied;
   try {
     const body = await req.json().catch(() => ({}));
-    const deviceId = typeof body.device_id === "string" ? body.device_id : null;
+    // Pause/resume the *current* player. Passing a stale TV/phone id here is
+    // why the control looked like it did nothing (command hit the wrong device).
     if (body.action === "pause") {
-      await pause(deviceId);
+      await pause(null);
     } else if (body.action === "resume") {
-      await resume(deviceId);
+      await resume(null);
     } else {
       return NextResponse.json({ error: "invalid_action" }, { status: 400 });
     }

@@ -9,9 +9,10 @@ import {
 import {
   getDevices,
   getPlayback,
-  play,
+  pickBestDevice,
   playbackToSnapshot,
   setShuffle,
+  startOnDevice,
   SpotifyError,
   type PlayCommand,
 } from "@/lib/spotify";
@@ -58,41 +59,27 @@ export async function activateSession(
     }
   }
 
-  // 2. Pick a target device: explicit id > name match > currently active > first available.
-  let deviceId: string | null = requestedDeviceId ?? null;
-  if (!deviceId && deviceName) {
-    const wanted = deviceName.toLowerCase();
-    const devices = await getDevices();
-    const match = devices.find(
-      (d) =>
-        !d.is_restricted &&
-        (d.name.toLowerCase().includes(wanted) || d.type.toLowerCase().includes(wanted))
-    );
-    if (!match) {
-      // A named device was requested; playing somewhere else instead would be
-      // worse than failing, so don't fall through to another device.
-      return {
-        ok: false,
-        status: 409,
-        error: "no_device",
-        message: `No Spotify device matching "${deviceName}" is available. Open Spotify on it, then retry.`,
-      };
-    }
-    deviceId = match.id;
+  const devices = await getDevices();
+  const chosen = pickBestDevice(devices, {
+    requestedId: requestedDeviceId,
+    requestedName: deviceName,
+    playbackDeviceId: pb?.device?.id ?? null,
+  });
+  if (deviceName && !chosen) {
+    return {
+      ok: false,
+      status: 409,
+      error: "no_device",
+      message: `No Spotify device matching "${deviceName}" is available. Open Spotify on it, then retry.`,
+    };
   }
-  if (!deviceId) deviceId = pb?.device?.id ?? null;
-  if (!deviceId) {
-    const devices = await getDevices();
-    const candidate =
-      devices.find((d) => d.is_active && !d.is_restricted) ?? devices.find((d) => !d.is_restricted);
-    deviceId = candidate?.id ?? null;
-  }
+  const deviceId = chosen?.id ?? null;
   if (!deviceId) {
     return {
       ok: false,
       status: 409,
       error: "no_device",
-      message: "No Spotify device found. Open Spotify on a device, then retry.",
+      message: "No Spotify device found. Open Spotify on your iPhone, then retry.",
     };
   }
 
@@ -117,20 +104,20 @@ export async function activateSession(
     };
   }
 
-  try {
-    await play(deviceId, primary);
-  } catch (e) {
-    const canFallBack =
-      e instanceof SpotifyError && e.status < 500 && primary.context_uri && target.item_uri;
-    if (!canFallBack) throw e;
-    await play(deviceId, { uris: [target.item_uri!], position_ms: position });
-  }
-
-  // 4. Restore shuffle for music sessions (best effort — not all devices support it).
   if (target.kind === "music") {
     try {
       await setShuffle(deviceId, target.shuffle);
     } catch {}
+  }
+
+  const currentDeviceId: string | null = pb?.device?.id ?? null;
+  try {
+    await startOnDevice(deviceId, primary, currentDeviceId);
+  } catch (e) {
+    const canFallBack =
+      e instanceof SpotifyError && e.status < 500 && primary.context_uri && target.item_uri;
+    if (!canFallBack) throw e;
+    await startOnDevice(deviceId, { uris: [target.item_uri!], position_ms: position }, currentDeviceId);
   }
 
   await setActiveSession(target.id);

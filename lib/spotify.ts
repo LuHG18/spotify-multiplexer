@@ -119,6 +119,98 @@ export async function getDevices(): Promise<SpotifyDevice[]> {
   return data?.devices ?? [];
 }
 
+const TV_LIKE = /^(tv|avr|stb|castvideo|audiodongle|gameconsole)$/i;
+
+function typeRank(type: string): number {
+  const t = type.toLowerCase();
+  if (t === "smartphone") return 0;
+  if (t === "tablet") return 1;
+  if (t === "computer") return 2;
+  if (t === "speaker") return 3;
+  if (TV_LIKE.test(type)) return 9;
+  return 5;
+}
+
+/**
+ * Resolve which Connect device should receive a command.
+ * Auto never prefers a TV/cast stick when a phone or computer is available —
+ * those stay listed in Spotify even when you're nowhere near them.
+ */
+export function pickBestDevice(
+  devices: SpotifyDevice[],
+  opts: {
+    requestedId?: string | null;
+    requestedName?: string | null;
+    playbackDeviceId?: string | null;
+  } = {}
+): SpotifyDevice | null {
+  const list = devices.filter((d) => d.id && !d.is_restricted);
+  if (list.length === 0) return null;
+
+  if (opts.requestedId) {
+    const exact = list.find((d) => d.id === opts.requestedId);
+    if (exact) return exact;
+  }
+
+  if (opts.requestedName) {
+    const wanted = opts.requestedName.toLowerCase();
+    return (
+      list.find(
+        (d) =>
+          d.name.toLowerCase().includes(wanted) || d.type.toLowerCase().includes(wanted)
+      ) ?? null
+    );
+  }
+
+  const ranked = [...list].sort((a, b) => {
+    const rank = typeRank(a.type) - typeRank(b.type);
+    if (rank !== 0) return rank;
+    if (a.is_active !== b.is_active) return a.is_active ? -1 : 1;
+    if (opts.playbackDeviceId) {
+      if (a.id === opts.playbackDeviceId) return -1;
+      if (b.id === opts.playbackDeviceId) return 1;
+    }
+    return 0;
+  });
+  return ranked[0] ?? null;
+}
+
+export async function transferPlayback(deviceId: string, startPlaying = false): Promise<void> {
+  await spotifyFetch("/me/player", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ device_ids: [deviceId], play: startPlaying }),
+  });
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Transfer if needed, then send play. Retries without a device id on 404. */
+export async function startOnDevice(
+  deviceId: string | null,
+  body: PlayCommand,
+  currentDeviceId?: string | null
+): Promise<void> {
+  if (deviceId && deviceId !== currentDeviceId) {
+    try {
+      await transferPlayback(deviceId, false);
+      await wait(400);
+    } catch {
+      /* device may already be active */
+    }
+  }
+  try {
+    await play(deviceId, body);
+  } catch (e) {
+    const retryBare =
+      deviceId && e instanceof SpotifyError && (e.status === 404 || e.status === 403);
+    if (!retryBare) throw e;
+    await play(null, body);
+  }
+}
+
 export interface PlayCommand {
   context_uri?: string;
   uris?: string[];
@@ -145,10 +237,14 @@ export async function pause(deviceId: string | null): Promise<void> {
   await spotifyFetch(`/me/player/pause${qs}`, { method: "PUT" });
 }
 
-/** Resume whatever Spotify already has loaded (play with no body). */
+/** Resume whatever Spotify already has loaded. Omit device id so we hit the active player. */
 export async function resume(deviceId: string | null): Promise<void> {
   const qs = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
-  await spotifyFetch(`/me/player/play${qs}`, { method: "PUT" });
+  await spotifyFetch(`/me/player/play${qs}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
 }
 
 /**
